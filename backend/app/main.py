@@ -18,6 +18,8 @@ from app.api.v1.routes.customers import router as customers_router
 from app.api.v1.routes.orders import router as orders_router
 from app.api.v1.routes.sla import router as sla_router
 from app.api.v1.routes.tickets import router as tickets_router
+from app.core.ticket_schema import initialize_ticket_table
+from app.core.ticket_seed import seed_sample_tickets
 
 # ---------------------------------------------------------------------------
 # Module-level singletons
@@ -43,34 +45,56 @@ def _load_orders_from_sqlite(db_path: str) -> list[dict]:
         conn.close()
 
 
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Load store and search index on startup."""
+    """Initialize database and load store and search index."""
     global store, search_index
 
-    print(f"[startup] Loading orders from {settings.db_path} …")
+    # Step 1: Create the tickets table
+    print("[startup] Initializing ticket database...")
+    initialize_ticket_table()
+
+    # Step 2: Insert sample tickets if needed
+    print("[startup] Checking sample ticket data...")
+    seed_sample_tickets()
+
+    # Step 3: Load existing Olist orders
+    print(f"[startup] Loading orders from {settings.db_path} ...")
+
     try:
         orders = _load_orders_from_sqlite(settings.db_path)
+
     except Exception as exc:
-        print(f"[startup] WARNING: could not load DB ({exc}). Starting with empty store.")
+        print(
+            f"[startup] WARNING: could not load DB ({exc}). "
+            "Starting with empty store."
+        )
         orders = []
 
-    print(f"[startup] Loaded {len(orders)} orders. Building memory store …")
+    # Step 4: Build the memory store
+    print(
+        f"[startup] Loaded {len(orders)} orders. "
+        "Building memory store ..."
+    )
+
     store = OrderMemoryStore(orders)
     set_store(store)
 
-    # Inject singletons into the router module
+    # Step 5: Inject store into the orders router
     orders_module._store = store
 
-    print("[startup] Building TF-IDF search index …")
+    # Step 6: Build search index
+    print("[startup] Building TF-IDF search index ...")
+
     search_index = SearchIndex(orders)
     orders_module._search_index = search_index
 
     print("[startup] Ready.")
-    yield
-    # shutdown — nothing to clean up
-    print("[shutdown] Bye.")
 
+    yield
+
+    print("[shutdown] Bye.")
 
 # ---------------------------------------------------------------------------
 # App

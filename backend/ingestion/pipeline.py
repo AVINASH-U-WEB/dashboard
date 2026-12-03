@@ -12,7 +12,6 @@ Execution order
 4. Detect order anomalies
 5. Write enriched orders to SQLite
 6. Write normalized customer source tables
-7. Initialize Ticketing Module (create tickets table and sample records)
 
 Configuration
 -------------
@@ -30,7 +29,6 @@ from __future__ import annotations
 import os
 import sys
 import time
-import sqlite3
 from pathlib import Path
 
 
@@ -76,150 +74,12 @@ def _resolve_config() -> tuple[str, str]:
 
     return str(data_dir.resolve()), str(db_path.resolve())
 
-
-# ---------------------------------------------------------------------------
-# Ticketing Module initialization
-# ---------------------------------------------------------------------------
-
-def initialize_ticket_table(db_path: str) -> None:
-    """
-    Create the tickets table and insert up to 20 sample tickets.
-
-    Uses the same SQLite database as the Olist ETL pipeline.
-    Existing ticket records are preserved during future ETL runs.
-    """
-
-    conn = sqlite3.connect(db_path)
-
-    try:
-        cursor = conn.cursor()
-
-        # STEP 1: Create tickets table if it does not exist.
-        cursor.execute("""
-            CREATE TABLE IF NOT EXISTS tickets (
-                ticket_id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_id TEXT NOT NULL,
-                priority TEXT NOT NULL,
-                category TEXT NOT NULL,
-                status TEXT NOT NULL DEFAULT 'Open',
-                notes TEXT NOT NULL,
-                created_at TEXT DEFAULT CURRENT_TIMESTAMP
-            )
-        """)
-
-        # STEP 2: Create index for faster order-based searches.
-        cursor.execute("""
-            CREATE INDEX IF NOT EXISTS idx_tickets_order_id
-            ON tickets(order_id)
-        """)
-
-        conn.commit()
-
-        print("[tickets] Tickets table created or already exists.")
-
-        # STEP 3: Check whether tickets already exist.
-        cursor.execute("SELECT COUNT(*) FROM tickets")
-
-        existing_count = cursor.fetchone()[0]
-
-        if existing_count > 0:
-            print(
-                f"[tickets] Found {existing_count} existing tickets. "
-                "Skipping sample insertion."
-            )
-            return
-
-        # STEP 4: Retrieve actual Olist order IDs.
-        cursor.execute("""
-            SELECT order_id
-            FROM orders
-            WHERE order_id IS NOT NULL
-            ORDER BY order_id
-            LIMIT 20
-        """)
-
-        order_ids = [row[0] for row in cursor.fetchall()]
-
-        if not order_ids:
-            print(
-                "[tickets] No existing order IDs found. "
-                "Sample ticket insertion skipped."
-            )
-            return
-
-        # STEP 5: Define 20 sample tickets.
-        sample_tickets = [
-            ("High", "Delivery", "Customer reported a delayed delivery.", "Open"),
-            ("Medium", "Refund", "Customer requested a refund.", "In Progress"),
-            ("Low", "Product", "Customer asked for product information.", "Resolved"),
-            ("High", "Payment", "Payment deducted but order confirmation was not received.", "Open"),
-            ("Medium", "Order Cancellation", "Customer requested order cancellation.", "In Progress"),
-            ("Low", "General Inquiry", "Customer requested assistance with an order.", "Resolved"),
-            ("High", "Delivery", "Customer reported that the package was not delivered.", "Open"),
-            ("Medium", "Product", "Customer reported receiving a damaged product.", "In Progress"),
-            ("Low", "Payment", "Customer requested a payment receipt.", "Resolved"),
-            ("High", "Refund", "Customer has not received the refund.", "Open"),
-            ("Medium", "Delivery", "Customer requested an updated delivery date.", "In Progress"),
-            ("Low", "General Inquiry", "Customer asked about the return policy.", "Resolved"),
-            ("High", "Product", "Customer received an incorrect product.", "Open"),
-            ("Medium", "Order Cancellation", "Customer requested cancellation before shipment.", "In Progress"),
-            ("Low", "Payment", "Customer asked about available payment methods.", "Resolved"),
-            ("High", "Delivery", "Customer reported a missing package.", "Open"),
-            ("Medium", "Refund", "Customer asked about refund processing time.", "In Progress"),
-            ("Low", "Product", "Customer requested product specifications.", "Resolved"),
-            ("High", "Payment", "Customer reported an unsuccessful payment.", "Open"),
-            ("Medium", "General Inquiry", "Customer requested help with an order.", "In Progress"),
-        ]
-
-        # STEP 6: Prepare records using existing order IDs.
-        ticket_records = []
-
-        for index, ticket in enumerate(sample_tickets[:20]):
-
-            order_id = order_ids[index % len(order_ids)]
-
-            priority, category, notes, status = ticket
-
-            ticket_records.append(
-                (order_id, priority, category, status, notes)
-            )
-
-        # STEP 7: Insert sample tickets.
-        cursor.executemany("""
-            INSERT INTO tickets (
-                order_id,
-                priority,
-                category,
-                status,
-                notes
-            )
-            VALUES (?, ?, ?, ?, ?)
-        """, ticket_records)
-
-        conn.commit()
-
-        print(
-            f"[tickets] Successfully inserted "
-            f"{len(ticket_records)} sample tickets."
-        )
-
-    except sqlite3.Error as error:
-        conn.rollback()
-
-        print(f"[tickets] Database error: {error}")
-
-        raise
-
-    finally:
-        conn.close()
-
-
 # ---------------------------------------------------------------------------
 # Main ETL pipeline
 # ---------------------------------------------------------------------------
 
 def run_pipeline() -> None:
-    """Execute all seven ETL and initialization steps."""
+    """Execute the six Olist ETL steps."""
 
     t_start = time.perf_counter()
 
@@ -311,14 +171,6 @@ def run_pipeline() -> None:
 
     print(f"[pipeline] Step 6 completed in {time.perf_counter() - t0:.1f}s")
 
-    # STEP 7: Initialize Ticketing Module
-
-    print("\n[pipeline] Step 7/7 - Initializing Ticketing Module...")
-    t0 = time.perf_counter()
-
-    initialize_ticket_table(db_path)
-
-    print(f"[pipeline] Step 7 completed in {time.perf_counter() - t0:.1f}s")
 
     # -----------------------------------------------------------------------
     # SUMMARY
